@@ -204,4 +204,4 @@ Windows 可用 `cmake -S voice-service -B .test-tmp/edge-voice-standalone` 配�
 
 使用 Zig 0.13.0 交叉编译入口 `zig cc -target aarch64-linux-gnu.2.35 -mcpu=cortex_a53 -O2 -s launcher.c -o edge-voice`。用 `build_bm1688.py` 生成 ARM64 查询程序，再用 `package_bm1688.py --kind program`（传入 `--launcher` 和 `--dialog`）和 `make_installer.py` 制作 `.run`。`package_bm1688.py --kind runtime` 生成 `.tar.gz` 运行库。没有旧安装包时，可用 `--kind models` 生成模型归档并把其中的 `models/` 放到共享目录。
 
-Git 仓库保存源码和合成测试音频。程序包、运行库和旧版模型提取包保存在本地 `dist/`，构建时从各模型项目读取依赖。
+Git 仓库保存源码、合成测试音频以及 `dist/` 中的程序包和运行库。旧版 `edge-voice-bm1688-0.1.3.run` 保留在本地用于提取权重。需要重建制品时，打包脚本从各模型项目读取依赖。
