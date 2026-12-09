@@ -94,6 +94,14 @@ sudo sh ./edge-voice-bm1688-0.1.13.run --input alsa \
 
 服务启动后，说「你好，小亚」，再问「现在有什么告警？」。播报结束后可以继续追问，空闲 8 秒后回到等待唤醒。
 
+修改 `conversation.listen_timeout_seconds` 可调整继续听的秒数。保存后重启服务并查看日志。
+
+```sh
+vim /data/edge-agent/voice-deploy/edge-voice-bm1688/config.yaml
+sudo systemctl restart edge-voice.service
+sudo tail -F /data/edge-agent/voice-deploy/log/edge-voice.log
+```
+
 ### 切换模式
 
 可重新执行目标模式的安装命令，也可编辑 `/data/edge-agent/voice-deploy/edge-voice-bm1688/config.yaml`，将 `capture.mode` 改成 `wav` 或 `alsa`。切换到 ALSA 时同时检查录音和播放设备配置。保存后执行 `sudo systemctl restart edge-voice.service`。
