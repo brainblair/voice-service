@@ -196,7 +196,9 @@ def record_question(read_frame, vad, idle_seconds):
             # The model returns absolute offsets from the start of this recording.
             audio = np.concatenate(chunks)
             start = max(0, start_ms * RATE // 1000) if start_ms >= 0 else speech_start
-            return audio[start:end_ms * RATE // 1000]
+            # Keep already buffered audio beyond the endpoint to preserve quiet final sounds.
+            end = end_ms * RATE // 1000 + FRAME_SAMPLES
+            return audio[start:end]
     return None
 
 

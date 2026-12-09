@@ -53,12 +53,12 @@ sudo sh ./extract-bm1688-models.sh ./edge-voice-bm1688-0.1.3.run
 
 板端需要 BM1688、Ubuntu 22.04 ARM64、CPython 3.10、Sophon 驱动及 BMRuntime 和 libsndfile。`alsa` 模式还需要可用的录音和播放设备，以及 `arecord`、`aplay`。服务直接调用系统 `python3`，运行库从数据盘加载，无需 `venv`、`ensurepip` 或 `pip`。
 
-在板端进入 `edge-voice-bm1688-0.1.12.run` 所在目录，按下面的模式执行。首次安装运行库时，需要把 `edge-voice-runtime-cpython310-v1.tar.gz` 一起传过去，在所选安装命令末尾加 `--runtime ./edge-voice-runtime-cpython310-v1.tar.gz`。已装过同一运行库的板卡只需传程序包，共享模型也直接复用。
+在板端进入 `edge-voice-bm1688-0.1.13.run` 所在目录，按下面的模式执行。首次安装运行库时，需要把 `edge-voice-runtime-cpython310-v1.tar.gz` 一起传过去，在所选安装命令末尾加 `--runtime ./edge-voice-runtime-cpython310-v1.tar.gz`。已装过同一运行库的板卡只需传程序包，共享模型也直接复用。
 
 ### WAV 模式安装与运行
 
 ```sh
-sudo sh ./edge-voice-bm1688-0.1.12.run --input wav
+sudo sh ./edge-voice-bm1688-0.1.13.run --input wav
 ```
 
 `--input wav` 将 `capture.mode` 设为 `wav`。服务从 `/data/edge-agent/voice-deploy/run/voice.sock` 接收文件。把本项目的 `test/` 目录复制到板端 `/data/voice-service/`。之前已复制过的板卡只需更新 `test/run.sh`。
@@ -87,7 +87,7 @@ aplay -l
 把下面的设备值换成实际的 ALSA PCM 名称，例如 `plughw:0,0`，卡号和设备号分别以两个列表为准。回到安装包所在目录执行安装。
 
 ```sh
-sudo sh ./edge-voice-bm1688-0.1.12.run --input alsa \
+sudo sh ./edge-voice-bm1688-0.1.13.run --input alsa \
   --capture-device '填入实际录音设备' \
   --playback-device '填入实际播放设备'
 ```

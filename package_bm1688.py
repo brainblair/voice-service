@@ -22,7 +22,7 @@ KWS_ASSETS = "speech_sanm_kws_phone-xiaoyun-commands-online"
 ASR_ASSETS = "models/CV186AH/x_asr"
 TTS_MODELS = "models/CV186AH/cutetts_distill_cv186x_v7_stream"
 TTS_TOKENIZER = "models/CuteTTS-distill/tokenizer"
-RELEASE = "0.1.12"
+RELEASE = "0.1.13"
 RUNTIME = "cpython310-v1"
 BACKENDS = {
     KWS: ("model.py",),
