@@ -1,0 +1,9 @@
+numpy==1.26.4
+scipy==1.10.1
+PyYAML==6.0.4
+soundfile==0.12.1
+cffi==2.1.1
+pycparser==3.11
+sentencepiece==0.2.3
+sherpa-onnx==1.13.2
+sherpa-onnx-core==1.13.2

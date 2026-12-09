@@ -1,0 +1,25 @@
+[Unit]
+Description=Edge voice alarm query
+After=sound.target
+RequiresMountsFor=/data/edge-agent/voice-deploy/edge-voice-bm1688
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=linaro
+SupplementaryGroups=audio
+WorkingDirectory=/data/edge-agent/voice-deploy/edge-voice-bm1688
+ExecStart=/data/edge-agent/voice-deploy/edge-voice-bm1688/bin/edge-voice
+Environment=PYTHONUNBUFFERED=1
+Environment=EDGE_VOICE_LOG=/data/edge-agent/voice-deploy/log/edge-voice.log
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=180s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

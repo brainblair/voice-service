@@ -1,0 +1,47 @@
+schema_version: 1
+capture:
+  mode: alsa
+  device: "plughw:CARD=Mic,DEV=0"
+  sample_rate_hz: 16000
+  format: S16_LE
+  channels: 1
+  mic_channel: 0
+playback:
+  device: default
+conversation:
+  listen_timeout_seconds: 8
+models:
+  kws:
+    project: models/service_kws_v2
+    bmodel: nihao_xiaojian_int8_bm1688.bmodel
+    assets: speech_sanm_kws_phone-xiaoyun-commands-online
+    wake_word: 你好小亚
+    # Keyword score and per-character thresholds use the range (0, 1].
+    threshold: 0.75
+    token_threshold: 0.75
+    default_suffix_threshold: 0.50
+    min_all_token_score: 0.10
+    required_hits: 2
+    suffix_thresholds:
+      你好小亚:
+        亚: 0.03
+  asr:
+    project: models/service_asr
+    assets: models/CV186AH/x_asr
+  tts:
+    backend: cutetts
+    project: models/service_tts_cutetts_bm1688
+    bmodel: models/CV186AH/cutetts_distill_cv186x_v7_stream/cutetts_cv186x_bf16.bmodel
+    metadata: models/CV186AH/cutetts_distill_cv186x_v7_stream/metadata.json
+    assets: models/CuteTTS-distill
+alarms:
+  databases:
+    - /data/edge-agent/data/gps-clock-alarms.sqlite3
+    # Add only the system resource database deployed on this board.
+    # - /data/edge-agent/data/system-resource-alarms.sqlite3
+  rule_titles:
+    gps-clock-lock: GPS时钟失锁
+    cpu: CPU使用率越限
+    memory: 内存使用率越限
+    disk: 磁盘使用率越限
+    temperature: 温度越限
