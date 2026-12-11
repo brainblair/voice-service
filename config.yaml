@@ -7,29 +7,42 @@ capture:
   channels: 1
   mic_channel: 0
 playback:
+  # Local PortAudio default output, or a device such as hw:1,0.
   device: default
+  volume: 0.4
+  echo_cancellation:
+    enabled: true
+    reference: playback
+    reference_channel: 1
+    reference_delay_ms: 0
 conversation:
   listen_timeout_seconds: 8
+web_host: 0.0.0.0
+web_port: 8765
 models:
   kws:
     project: models/service_kws_v2
     bmodel: nihao_xiaojian_int8_bm1688.bmodel
     assets: speech_sanm_kws_phone-xiaoyun-commands-online
-    wake_word: 你好小亚
+    wake_word: 你好小信
     # Keyword score and per-character thresholds use the range (0, 1].
     threshold: 0.75
     token_threshold: 0.75
     default_suffix_threshold: 0.50
     min_all_token_score: 0.10
     required_hits: 2
+    # Overrides are keyed by wake word, then by character.
+    # token_thresholds: {你好小信: {信: 0.05}}
     suffix_thresholds:
-      你好小亚:
-        亚: 0.03
+      你好小信:
+        信: 0.02
   asr:
     project: models/service_asr
     assets: models/CV186AH/x_asr
   tts:
-    backend: cutetts
+    backend: melotts
+    melotts_bmodel: models/service_tts_melotts/models/BM1688/melotts/vits-melo-tts_cv186ah_f16.bmodel
+    voice_path: ""
     project: models/service_tts_cutetts_bm1688
     bmodel: models/CV186AH/cutetts_distill_cv186x_v7_stream/cutetts_cv186x_bf16.bmodel
     metadata: models/CV186AH/cutetts_distill_cv186x_v7_stream/metadata.json

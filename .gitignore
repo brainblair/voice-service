@@ -26,6 +26,7 @@ __pycache__/
 !/test/wake.wav
 !/test/wake-padded-1s.wav
 !/test/question.wav
+!/prompts/*-wo-zai.wav
 .env
 .env.*
 *.key

@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>板端语音控制台</title>
+<style>
+:root {
+  color-scheme: light;
+  --white: #fff; --soft: #f1f3f5; --line: #dce2e7;
+  --text: #2e3438; --muted: #5d6a75;
+  --mint: #cef7d1; --mint-line: #a8dfb7; --green: #23714e;
+  font: 15px/1.55 system-ui, "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--white); color: var(--text); }
+.shell { max-width: 1140px; margin: auto; padding: 34px 24px 42px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 15px; padding-bottom: 18px; margin-bottom: 22px; border-bottom: 1px solid var(--line); }
+h1 { font-size: clamp(24px, 4vw, 32px); margin: 0; }
+h2 { font-size: 18px; margin: 0 0 16px; }
+p { margin: 3px 0; color: var(--muted); }
+.status, .toolbar, .actions, .log-head { display: flex; gap: 10px; align-items: center; }
+.status { font-size: 14px; font-weight: 650; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+.grid { display: grid; grid-template-columns: 1fr .72fr; gap: 16px; }
+.panel { padding: 21px; border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.chars { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 10px; margin-top: 8px; }
+label { display: block; color: var(--muted); font-size: 13px; }
+input, select, button { font: inherit; }
+input:not([type=range]), select { background: var(--white); border: 1px solid var(--line); color: var(--text); width: 100%; border-radius: 7px; padding: 8px 10px; margin-top: 5px; }
+#word { background: var(--soft); }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+input[type=range] { width: 100%; accent-color: #368660; margin: 13px 0 8px; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--soft); color: var(--text); padding: 8px 14px; border-radius: 7px; white-space: nowrap; }
+button:hover { filter: brightness(.97); }
+button:disabled { opacity: .55; cursor: default; }
+[hidden] { display: none !important; }
+.primary { background: var(--mint); color: #18482f; border-color: var(--mint-line); font-weight: 700; }
+.tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.tabs button { background: var(--white); }
+.tabs button[aria-selected="true"] { background: var(--mint); color: #18482f; border-color: var(--mint-line); font-weight: 700; }
+.actions { margin: 14px 0 0; justify-content: end; min-height: 42px; }
+.hint { color: var(--muted); font-size: 13px; }
+.error { color: #a32824; }
+.readout { float: right; color: var(--green); font-weight: 700; }
+.logs { margin-top: 18px; }
+.log-head { justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
+.log-head h2 { margin: 0; }
+.log-head .toolbar { flex-wrap: wrap; }
+.log-head select { width: auto; margin: 0; font-size: 14px; }
+pre { height: 320px; overflow: auto; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 13px; margin: 0; color: #36434c; font: 13px/1.65 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.section { margin-top: 18px; }
+.conversation-feed {
+  display: grid; gap: 22px; max-height: 65vh; overflow: auto;
+  list-style: none; margin: 0; padding: 3px 7px 3px 3px;
+}
+.turn { display: grid; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.turn:last-child { padding-bottom: 0; border-bottom: 0; }
+.turn time { color: var(--muted); font-size: 12px; text-align: center; }
+.message { display: grid; gap: 4px; max-width: min(84%, 760px); }
+.message strong { color: var(--muted); font-size: 12px; }
+.message p { background: var(--soft); color: var(--text); margin: 0; padding: 9px 13px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.question { justify-self: end; }
+.question strong { text-align: right; }
+.question p { background: var(--mint); }
+.reply { justify-self: start; }
+@media (max-width: 700px) {
+  .grid { grid-template-columns: 1fr; }
+  .shell { padding: 22px 14px; }
+  header { align-items: start; flex-direction: column; }
+  .fields { gap: 7px; }
+  .panel { padding: 15px; }
+}
+</style>
+</head>
+<body>
+<main class="shell">
+  <header>
+    <div><h1>板端语音控制台</h1><p>BM1688 · 语音告警查询</p></div>
+    <div class="toolbar"><span class="status"><i class="dot"></i><span id="phase">正在连接</span></span><button id="wake" type="button" class="primary" disabled>手动唤醒</button></div>
+  </header>
+  <div class="tabs" role="tablist" aria-label="语音控制台">
+    <button id="settings-tab" type="button" role="tab" aria-selected="true" aria-controls="settings-panel">设置与日志</button>
+    <button id="dialog-tab" type="button" role="tab" aria-selected="false" aria-controls="dialog-panel" tabindex="-1">对话记录</button>
+  </div>
+  <div id="settings-panel" role="tabpanel" aria-labelledby="settings-tab">
+  <form id="settings">
+    <div class="grid">
+      <section class="panel">
+        <h2>唤醒设置</h2>
+        <label>唤醒词<input id="word" type="text" placeholder="输入唤醒词" autocomplete="off" required></label>
+        <div class="fields">
+          <label>整词阈值<input id="threshold" type="number" step="any" min="0" max="1" required></label>
+          <label>基础字阈值<input id="token" type="number" step="any" min="0" max="1" required></label>
+          <label>连续命中<input id="hits" type="number" min="1" max="5" step="1" required></label>
+        </div>
+        <div class="section" role="group" aria-labelledby="character-label"><span id="character-label" class="hint">单字阈值 · 留空使用默认值</span><div id="characters" class="chars"></div></div>
+      </section>
+      <section class="panel">
+        <h2>播报设置</h2>
+        <label>合成引擎<select id="backend"><option value="melotts">MeloTTS</option><option value="cutetts">CuteTTS</option></select></label>
+        <p id="active" class="hint" aria-live="polite">正在读取当前引擎</p>
+        <div class="section"><label for="volume">播放音量 <output id="percent" class="readout">40%</output></label><input id="volume" type="range" min="0" max="100" step="1" value="40"></div>
+      </section>
+    </div>
+    <div class="actions"><span id="notice" class="hint" aria-live="polite"></span><button class="primary" id="save" disabled>保存设置</button></div>
+  </form>
+  <section class="panel logs">
+    <div class="log-head">
+      <h2>运行日志</h2>
+      <div class="toolbar">
+        <span class="hint" id="last">正在连接</span>
+        <select id="module" aria-label="日志模块">
+          <option value="all">全部模块</option>
+          <option value="kws">KWS 唤醒</option>
+          <option value="asr">ASR 识别</option>
+          <option value="tts">TTS 播报</option>
+          <option value="audio">音频与 AEC</option>
+          <option value="web">管理页面</option>
+          <option value="system">系统</option>
+        </select>
+        <button id="pause" type="button" aria-pressed="false">暂停刷新</button>
+      </div>
+    </div>
+    <pre id="logs" tabindex="0" aria-label="运行日志">等待日志…</pre>
+  </section>
+  </div>
+  <section id="dialog-panel" class="panel" role="tabpanel" aria-labelledby="dialog-tab" hidden>
+    <p id="dialog-status" class="hint" role="status">正在读取对话…</p>
+    <ol id="dialog-feed" class="conversation-feed" tabindex="0" aria-label="问题和回答" hidden></ol>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const label = {starting:'正在启动', waiting:'待唤醒', listening:'等待提问', playing:'正在播报', answering:'正在处理', restarting:'正在重启'};
+const names = {cutetts:'CuteTTS', melotts:'MeloTTS'};
+let dirty = false, paused = false, initialized = false, saving = false;
+let characterWord = null, characterDrafts = new Map(), logRequest = 0, settingsRevision = 0;
+let instance = null, restartingFrom = null;
+let dialogSnapshot = null, dialogRequest = 0;
+const tabs = [...document.querySelectorAll('[role=tab]')];
+const normalizedWord = (word) => word.replace(/[\p{White_Space},，\u001c-\u001f]/gu, '');
+async function request(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '请求失败');
+  return result;
+}
+function notice(message, error=false) { $('notice').textContent=message; $('notice').classList.toggle('error',error); }
+function characterValues() {
+  const inputs = $('characters').querySelectorAll('input');
+  return Object.fromEntries([...inputs].filter(input => input.value !== '').map(input => [input.dataset.character, Number(input.value)]));
+}
+function renderCharacters(word, values) {
+  const fields = [...new Set(word)].map((character) => {
+    const field = document.createElement('label');
+    field.textContent = character;
+    const input = document.createElement('input');
+    input.type = 'number'; input.step = 'any'; input.min = '0'; input.max = '1';
+    input.dataset.character = character;
+    input.placeholder = '默认'; input.value = values[character] ?? '';
+    field.append(input);
+    return field;
+  });
+  $('characters').replaceChildren(...fields);
+  characterWord = word;
+}
+function render(state) {
+  if (state.instance_id === restartingFrom) return;
+  if (state.instance_id !== instance) {
+    instance = state.instance_id;
+    settingsRevision = 0;
+  }
+  if (state.revision < settingsRevision) return;
+  settingsRevision = state.revision;
+  $('phase').textContent = label[state.phase] || state.phase;
+  const active = names[state.active_backend];
+  $('active').textContent = state.error || (active ? `当前 ${active}` : '模型加载中');
+  $('active').classList.toggle('error', Boolean(state.error));
+  const ready = state.phase !== 'starting' && state.phase !== 'restarting';
+  $('wake').disabled = !ready;
+  if (restartingFrom && ready) {
+    restartingFrom = null; $('settings').inert = false;
+    notice('服务已重启');
+  }
+  if (dirty || saving) return;
+  const value = state.settings;
+  const word = value.wake_word;
+  $('word').value = word;
+  $('threshold').value = value.threshold; $('token').value = value.token_threshold; $('hits').value = value.required_hits;
+  $('volume').value = Math.round(value.volume*100); $('percent').value = `${$('volume').value}%`;
+  $('backend').value = value.backend;
+  characterDrafts = new Map(Object.entries(state.saved_characters || {}));
+  const ordered = Object.fromEntries([...new Set(word)].filter(ch => Object.hasOwn(value.characters, ch)).map(ch => [ch, value.characters[ch]]));
+  if (word !== characterWord || JSON.stringify(characterValues()) !== JSON.stringify(ordered)) renderCharacters(word, ordered);
+  $('save').disabled = !ready;
+  initialized = true;
+}
+async function refreshLogs(jumpToEnd = false) {
+  const sequence = ++logRequest;
+  try {
+    const data = await request(`/api/logs?module=${$('module').value}`);
+    if (sequence !== logRequest) return;
+    const area = $('logs');
+    const end = area.scrollHeight - area.scrollTop - area.clientHeight < 24;
+    area.textContent = data.lines.join('\n') || '该模块暂无日志';
+    if (end || jumpToEnd) area.scrollTop = area.scrollHeight;
+    $('last').textContent = paused ? '刷新已暂停' : `更新于 ${new Date().toLocaleTimeString('zh-CN')}`;
+  } catch {
+    if (sequence === logRequest) $('last').textContent = '日志连接中断';
+  }
+}
+function renderTurn({time, question, reply}) {
+  const turn = document.createElement('li');
+  turn.className = 'turn';
+  if (time) {
+    const timestamp = document.createElement('time');
+    timestamp.dateTime = time.replace(' ', 'T');
+    timestamp.textContent = time;
+    turn.append(timestamp);
+  }
+  for (const [type, label, value] of [['question', '问题', question], ['reply', '回答', reply]]) {
+    const message = document.createElement('div');
+    message.className = `message ${type}`;
+    const heading = document.createElement('strong');
+    heading.textContent = label;
+    const content = document.createElement('p');
+    content.textContent = value;
+    message.append(heading, content);
+    turn.append(message);
+  }
+  return turn;
+}
+async function refreshConversations() {
+  const sequence = ++dialogRequest;
+  const status = $('dialog-status');
+  try {
+    const {conversations} = await request('/api/conversations');
+    if (sequence !== dialogRequest) return;
+    const feed = $('dialog-feed');
+    const snapshot = JSON.stringify(conversations);
+    if (snapshot !== dialogSnapshot) {
+      const scrollTop = feed.scrollTop;
+      const atEnd = feed.hidden || feed.scrollHeight - scrollTop - feed.clientHeight < 24;
+      feed.replaceChildren(...conversations.map(renderTurn));
+      feed.hidden = conversations.length === 0;
+      feed.scrollTop = atEnd ? feed.scrollHeight : scrollTop;
+      dialogSnapshot = snapshot;
+    }
+    status.hidden = conversations.length > 0;
+    status.textContent = '暂无对话记录';
+    status.classList.remove('error');
+  } catch {
+    if (sequence !== dialogRequest) return;
+    status.hidden = false;
+    status.textContent = '对话记录暂时无法读取';
+    status.classList.add('error');
+  }
+}
+async function refresh() {
+  try { if (!saving) render(await request('/api/state')); }
+  catch (error) {
+    $('phase').textContent = restartingFrom ? '正在重启' : '连接中断';
+    $('wake').disabled = true;
+    if (!initialized) notice(error.message, true);
+  }
+  if (!$('dialog-panel').hidden) await refreshConversations();
+  else if (!paused) await refreshLogs();
+  setTimeout(refresh, 1800);
+}
+function selectTab(selected) {
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.setAttribute('aria-selected', active);
+    tab.tabIndex = active ? 0 : -1;
+    $(tab.getAttribute('aria-controls')).hidden = !active;
+  }
+  if (selected.id === 'dialog-tab') refreshConversations();
+}
+for (const [index, tab] of tabs.entries()) {
+  tab.addEventListener('click', () => selectTab(tab));
+  tab.addEventListener('keydown', (event) => {
+    const next = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const target = tabs[(tabs.length + next) % tabs.length];
+    selectTab(target);
+    target.focus();
+  });
+}
+$('word').addEventListener('input', () => {
+  const word = normalizedWord($('word').value);
+  if (word === characterWord) return;
+  characterDrafts.set(characterWord, characterValues());
+  renderCharacters(word, characterDrafts.get(word) ?? {});
+});
+$('settings').addEventListener('input', () => {dirty=true; $('percent').value=`${$('volume').value}%`;});
+$('settings').addEventListener('submit',async (event) => {
+  event.preventDefault();
+  if (saving || restartingFrom) return;
+  saving = true; $('save').disabled = true;
+  $('settings').inert = true;
+  try {
+    const state = await request('/api/settings', {
+      wake_word: normalizedWord($('word').value), threshold: Number($('threshold').value),
+      token_threshold: Number($('token').value), required_hits: Number($('hits').value),
+      characters: characterValues(), volume: Number($('volume').value) / 100, backend: $('backend').value
+    });
+    restartingFrom = state.instance_id;
+    dirty = false;
+    $('phase').textContent = '正在重启';
+    $('wake').disabled = true;
+    notice('设置已保存，服务正在重启');
+  } catch(error) { notice(error.message,true); }
+  finally {
+    saving = false;
+    if (!restartingFrom) {
+      $('save').disabled = false;
+      $('settings').inert = false;
+    }
+  }
+});
+$('wake').addEventListener('click',async()=>{try{await request('/api/wake',{});notice('已发送唤醒请求');}catch(error){notice(error.message,true);}});
+$('module').addEventListener('change', () => {
+  $('logs').textContent = '正在读取日志…';
+  refreshLogs(true);
+});
+$('pause').addEventListener('click', () => {
+  paused = !paused;
+  $('pause').textContent = paused ? '继续刷新' : '暂停刷新';
+  $('pause').setAttribute('aria-pressed', paused);
+  if (paused) {
+    logRequest++;
+    $('last').textContent = '刷新已暂停';
+  } else refreshLogs();
+});
+refresh();
+</script>
+</body>
+</html>

@@ -2,8 +2,8 @@
 Description=Edge voice alarm query
 After=sound.target
 RequiresMountsFor=/data/edge-agent/voice-deploy/edge-voice-bm1688
-StartLimitIntervalSec=300
-StartLimitBurst=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=notify
@@ -18,6 +18,8 @@ StandardOutput=journal
 StandardError=journal
 Restart=on-failure
 RestartSec=5s
+SuccessExitStatus=75
+RestartForceExitStatus=75
 TimeoutStartSec=180s
 NoNewPrivileges=true
 

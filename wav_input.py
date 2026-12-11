@@ -90,8 +90,7 @@ def infer(request, config, models, answer, audio):
         speech = None
     if speech is None or not speech.size:
         raise RuntimeError("No complete speech segment found in the question WAV")
-    results, _ = recognizer.inference([speech])
-    transcript = results[0]["text"].strip() if results else ""
+    transcript = audio.recognize_question(recognizer, speech)
     if not transcript:
         raise RuntimeError("ASR returned no text for the question WAV")
     result = answer(transcript)
@@ -100,10 +99,11 @@ def infer(request, config, models, answer, audio):
     with wave.open(output, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
-        wav.setframerate(speaker.get_output_fs())
+        wav.setframerate(audio.RATE)
         wav.writeframes(pcm.tobytes())
     response.update(transcript=transcript, intent=result.intent, reply=result.reply,
                     reply_wav=b64encode(output.getvalue()).decode("ascii"))
+    audio.log_dialog(transcript, result.reply)
     print("[TTS] Reply WAV synthesized", flush=True)
     return response
 

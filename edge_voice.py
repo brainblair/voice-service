@@ -3,9 +3,7 @@
 
 import argparse
 from contextlib import closing
-from io import TextIOBase
-import logging
-from logging.handlers import RotatingFileHandler
+from ipaddress import IPv4Address
 import os
 from pathlib import Path
 import sqlite3
@@ -17,34 +15,15 @@ from time import monotonic
 import yaml
 import wav_input
 from dialog_router import resolve_dialog
+from service_log import ServiceLog
+from voice_web import RestartRequested, VoiceControls, voice_panel
 
 
-class ServiceLog(TextIOBase):
-    encoding = "utf-8"
-
-    def __init__(self, path):
-        self.logger = logging.getLogger("edge-voice")
-        self.logger.setLevel(logging.INFO)
-        self.logger.propagate = False
-        handler = RotatingFileHandler(path, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
-        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
-        self.logger.addHandler(handler)
-        self.pending = ""
-
-    def write(self, text):
-        *lines, self.pending = (self.pending + text).split("\n")
-        for line in lines:
-            if line:
-                self.logger.info("%s", line)
-        return len(text)
-
-    def flush(self):
-        if self.pending:
-            self.logger.info("%s", self.pending)
-            self.pending = ""
+MELOTTS_BMODEL = "models/service_tts_melotts/models/BM1688/melotts/vits-melo-tts_cv186ah_f16.bmodel"
+RESTART_FOR_SETTINGS = 75
 
 
-def load_config(path):
+def load_config(path, *, relative_to=None):
     with path.open(encoding="utf-8") as stream:
         config = yaml.safe_load(stream)
     if not isinstance(config, dict) or type(config.get("schema_version")) is not int or config["schema_version"] != 1:
@@ -58,9 +37,49 @@ def load_config(path):
         raise ValueError("capture.channels must be between 1 and 8")
     if type(capture["mic_channel"]) is not int or not 0 <= capture["mic_channel"] < capture["channels"]:
         raise ValueError("capture.mic_channel is outside the configured channels")
-    for endpoint in (capture, config["playback"]):
-        if not isinstance(endpoint["device"], str) or not endpoint["device"].strip():
-            raise ValueError("an ALSA device must be configured")
+    if not isinstance(capture["device"], str) or not capture["device"].strip():
+        raise ValueError("an ALSA capture device must be configured")
+    playback_device = config["playback"].setdefault("device", "default")
+    if not isinstance(playback_device, str) or not playback_device.strip():
+        raise ValueError("playback.device must name a PortAudio output device or be 'default'")
+    volume = config["playback"].setdefault("volume", 0.4)
+    if type(volume) not in (int, float) or not 0 <= volume <= 1:
+        raise ValueError("playback.volume 必须在 0 到 1 之间")
+    host = config.setdefault("web_host", "0.0.0.0")
+    if not isinstance(host, str):
+        raise ValueError("web_host 必须是 IPv4 地址")
+    try:
+        IPv4Address(host)
+    except ValueError as error:
+        raise ValueError("web_host 必须是 IPv4 地址") from error
+    port = config.setdefault("web_port", 8765)
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise ValueError("web_port 必须在 0 到 65535 之间")
+    tts = config["models"]["tts"]
+    if tts.setdefault("backend", "melotts") not in ("cutetts", "melotts"):
+        raise ValueError("TTS 引擎必须是 cutetts 或 melotts")
+    if not isinstance(tts.get("voice_path", ""), str):
+        raise ValueError("models.tts.voice_path 必须是文件路径")
+    melotts = tts.get("melotts_bmodel", MELOTTS_BMODEL)
+    if not isinstance(melotts, str) or not melotts.strip():
+        raise ValueError("models.tts.melotts_bmodel 必须是 BModel 文件路径")
+    echo = config["playback"].setdefault("echo_cancellation", {})
+    if not isinstance(echo, dict):
+        raise ValueError("playback.echo_cancellation must be a mapping")
+    for name, default in {"enabled": True, "reference": "playback", "reference_channel": 1,
+                          "reference_delay_ms": 0}.items():
+        echo.setdefault(name, default)
+    if type(echo["enabled"]) is not bool:
+        raise ValueError("playback.echo_cancellation.enabled must be a boolean")
+    if echo["reference"] not in ("playback", "capture"):
+        raise ValueError("playback.echo_cancellation.reference must be playback or capture")
+    delay = echo["reference_delay_ms"]
+    if type(delay) is not int or not 0 <= delay <= 500:
+        raise ValueError("playback.echo_cancellation.reference_delay_ms must be an integer from 0 to 500")
+    if echo["enabled"] and echo["reference"] == "capture" and capture.get("mode", "alsa") == "alsa":
+        channel = echo["reference_channel"]
+        if type(channel) is not int or not 0 <= channel < capture["channels"] or channel == capture["mic_channel"]:
+            raise ValueError("AEC capture reference requires a separate configured input channel")
     timeout = config["conversation"]["listen_timeout_seconds"]
     if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
         raise ValueError("listen_timeout_seconds must be between 1 and 60")
@@ -68,12 +87,20 @@ def load_config(path):
     databases = alarms["databases"]
     if not isinstance(databases, list) or not databases or not all(isinstance(d, str) and d for d in databases):
         raise ValueError("alarms.databases must contain at least one database path")
-    resolved = [str((path.parent / name).resolve()) for name in databases]
+    config_dir = path.parent if relative_to is None else relative_to
+    melo_path = config_dir / melotts
+    if melotts == MELOTTS_BMODEL and not melo_path.is_file():
+        # Releases extracted from the legacy installer used the service_tts directory.
+        legacy = config_dir / MELOTTS_BMODEL.replace("/service_tts_melotts/", "/service_tts/")
+        if legacy.is_file():
+            melo_path = legacy
+    tts["melotts_bmodel"] = str(melo_path.resolve())
+    resolved = [str((config_dir / name).resolve()) for name in databases]
     if len(set(resolved)) != len(resolved):
         raise ValueError("alarms.databases contains a duplicate path")
     alarms["databases"] = resolved
     for part in config["models"].values():
-        part["project"] = str((path.parent / part["project"]).resolve())
+        part["project"] = str((config_dir / part["project"]).resolve())
     if not isinstance(alarms.get("rule_titles", {}), dict) or not all(
         isinstance(rule, str) and isinstance(title, str)
         for rule, title in alarms.get("rule_titles", {}).items()
@@ -149,13 +176,17 @@ def main():
         parser.error("--question-wav and --output require --send-wav")
     if args.output and not args.question_wav:
         parser.error("--output requires --question-wav")
+    original_stdout = sys.stdout
+    service_log = None
     try:
         if args.send_wav is not None:
             return wav_input.send_wav(args.socket, args.send_wav, args.question_wav, args.output)
         log_path = os.getenv("EDGE_VOICE_LOG")
         if log_path and not (args.ask is not None or args.demo or args.check_models):
-            sys.stdout = ServiceLog(log_path)
-        config = load_config(args.config.resolve())
+            service_log = ServiceLog(log_path)
+            sys.stdout = service_log
+        config_path = args.config.parent.resolve() / args.config.name
+        config = load_config(config_path)
         dialog = args.dialog.resolve(strict=True)
         if args.alarm_db:
             paths = [str(path.resolve()) for path in args.alarm_db]
@@ -168,7 +199,7 @@ def main():
             print(answer(dialog, config["alarms"], args.ask), flush=True)
         else:
             if sys.platform != "linux":
-                raise RuntimeError("native audio mode requires Linux ALSA on the BM1688 target")
+                raise RuntimeError("native audio mode requires Linux on the BM1688 target")
             from bm1688_audio import load_models, run_audio
 
             if args.check_models:
@@ -180,13 +211,28 @@ def main():
 
                 if config["capture"].get("mode", "alsa") == "wav":
                     wav_input.serve(config, respond, args.socket)
+                elif config["web_port"]:
+                    controls = VoiceControls(config_path, config, log_path,
+                                             lambda staged: load_config(staged, relative_to=config_path.parent))
+                    with voice_panel(config["web_port"], controls, host=config["web_host"]):
+                        run_audio(config, lambda text: respond(text).reply, controls)
                 else:
                     run_audio(config, lambda text: respond(text).reply)
+    except RestartRequested:
+        print("[Web] Settings saved, restarting edge-voice.service", flush=True)
+        return RESTART_FOR_SETTINGS
     except KeyboardInterrupt:
         return 0
     except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError, yaml.YAMLError) as exc:
-        print(f"edge-voice: {exc}", file=sys.stderr, flush=True)
+        message = f"edge-voice: {exc}"
+        print(message, file=sys.stderr, flush=True)
+        if service_log is not None:
+            print(message, file=service_log, flush=True)
         return 1
+    finally:
+        if service_log is not None:
+            sys.stdout = original_stdout
+            service_log.close()
     return 0
 
 

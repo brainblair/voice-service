@@ -17,7 +17,7 @@ def main():
     header = Path(__file__).with_name("install-bm1688.sh").read_text(encoding="utf-8")
     with tarfile.open(args.archive) as archive:
         for filename in ("config.yaml", "dialog_router.py", "edge-voice.service", "bin/edge-voice", "bin/edge-voice-dialog",
-                         "MODEL-SHA256SUMS", "runtime-id"):
+                         "lib/libportaudio.so.2", "MODEL-SHA256SUMS", "runtime-id"):
             archive.getmember(f"edge-voice-bm1688/{filename}")
         unit = archive.extractfile("edge-voice-bm1688/edge-voice.service").read()
         if b"Type=notify" not in unit:

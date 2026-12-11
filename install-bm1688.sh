@@ -21,7 +21,7 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --verify) verify_payload; echo "Installation payload SHA-256 OK"; exit 0 ;;
         --help)
-            echo "Usage: sudo sh $0 [--input alsa|wav] [--runtime RUNTIME.tar.gz] [--capture-device ALSA_PCM] [--playback-device ALSA_PCM] [--alarm-db DATABASE]"
+            echo "Usage: sudo sh $0 [--input alsa|wav] [--runtime RUNTIME.tar.gz] [--capture-device ALSA_PCM] [--playback-device PORTAUDIO_DEVICE] [--alarm-db DATABASE]"
             exit 0 ;;
         --capture-device) [ "$#" -ge 2 ] || die "Missing ALSA device"; capture_device=$2; shift 2 ;;
         --playback-device) [ "$#" -ge 2 ] || die "Missing playback device"; playback_device=$2; shift 2 ;;
@@ -53,7 +53,7 @@ base=/data/edge-agent/voice-deploy
 live=$base/edge-voice-bm1688
 unit=/etc/systemd/system/$unit_name
 if [ ! -d "$base/models" ]; then
-    die "Shared model directory missing: $base/models. Import the models from your previous .run first."
+    die "Shared model directory missing: $base/models. Run extract-bm1688-models.sh with your model archive first."
 fi
 install -d -m 0755 "$base/releases"
 exec 9>"$base/.install.lock"
@@ -127,7 +127,9 @@ fi
 ln -s -- "$runtime/vendor" "$release/vendor"
 ln -s -- "$base/models" "$release/models"
 install -m 0644 "$release/$unit_name" "$stage/$unit_name"
-install -d -m 0750 -o linaro -g "$(id -gn linaro)" "$release/tmp" "$base/log" "$base/run"
+install -d -m 0750 -o linaro -g "$(id -gn linaro)" "$release/config" "$release/tmp" "$base/log" "$base/run"
+mv -T -- "$release/config.yaml" "$release/config/config.yaml"
+ln -s -- config/config.yaml "$release/config.yaml"
 chown "linaro:$(id -gn linaro)" "$release/config.yaml"
 
 previous_config=
@@ -167,13 +169,38 @@ if previous:
         if key not in wake_config:
             wake_config[key] = value
             migrated = True
+    if "echo_cancellation" not in config["playback"]:
+        config["playback"]["echo_cancellation"] = packaged_config["playback"]["echo_cancellation"]
+        migrated = True
+    if "volume" not in config["playback"]:
+        config["playback"]["volume"] = packaged_config["playback"]["volume"]
+        migrated = True
+    for key in ("web_host", "web_port"):
+        if key not in config:
+            config[key] = packaged_config[key]
+            migrated = True
+    tts = config["models"]["tts"]
+    for key in ("backend", "voice_path", "melotts_bmodel"):
+        if key not in tts:
+            tts[key] = packaged_config["models"]["tts"][key]
+            migrated = True
+    for key in ("melotts_endpoint", "melotts_container"):
+        if key in tts:
+            del tts[key]
+            migrated = True
 if mode:
     config["capture"]["mode"] = mode
 effective_mode = config["capture"].get("mode", "alsa")
 if effective_mode == "alsa":
-    for program in ("arecord", "aplay"):
-        if shutil.which(program) is None:
-            sys.exit(f"Missing target dependency for ALSA mode: {program}")
+    if shutil.which("arecord") is None:
+        sys.exit("Missing target dependency for ALSA capture: arecord")
+    from ctypes import CDLL
+
+    bundled_portaudio = config_path.parent / "lib/libportaudio.so.2"
+    try:
+        CDLL(str(bundled_portaudio))
+    except OSError as error:
+        sys.exit(f"Cannot load bundled PortAudio runtime: {error}")
 if effective_mode == "alsa" and not capture and not previous:
     devices = subprocess.check_output(["arecord", "-l"], text=True, errors="replace",
                                       env={**os.environ, "LC_ALL": "C"})
