@@ -47,8 +47,8 @@ class MeloTtsNativeTest(unittest.TestCase):
             np.testing.assert_array_equal(inputs["x_lengths"], [9])
             self.assertEqual(np.int32, inputs["tones"].dtype)
             self.assertEqual(np.float32, inputs["length_scale"].dtype)
-            np.testing.assert_array_equal(chunks[0], [-0.5, 1.0])
-            np.testing.assert_array_equal(chunks[2], [-0.5, 1.0])
+            self.assertEqual(2, len(chunks))
+            np.testing.assert_array_equal(np.concatenate(chunks), [-0.5, 1.0, -0.5, 1.0])
 
     def test_tts_resamples_both_native_rates_without_changing_pitch_or_length(self):
         speaker = Mock()

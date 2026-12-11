@@ -1,6 +1,7 @@
 """Exercise the local PortAudio adapter without opening a physical speaker."""
 
 import ctypes as ct
+from io import StringIO
 from pathlib import Path
 import sys
 import unittest
@@ -18,15 +19,17 @@ class PortAudioPlayerTest(unittest.TestCase):
         self.lib.Pa_GetDeviceInfo.side_effect = [
             ct.pointer(audio.DeviceInfo(name=b"microphone (hw:0,0)", input_channels=1)),
             ct.pointer(audio.DeviceInfo(name=b"speaker (hw:1,0)", output_channels=2,
-                                        sample_rate=16000, low_output_latency=0.02)),
+                                        sample_rate=44100, low_output_latency=0.02)),
         ]
         self.lib.Pa_OpenStream.return_value = 0
+        self.lib.Pa_GetStreamInfo.return_value = ct.pointer(audio.StreamInfo(sample_rate=16000))
         self.lib.Pa_StartStream.return_value = 0
         self.lib.Pa_IsStreamActive.return_value = 1
         self.pcm = audio.np.array([100, -200, 300], dtype=audio.np.int16)
 
     def test_opens_legacy_device_as_stereo_and_finishes_after_last_buffer(self):
-        with patch.object(audio, "portaudio_library", return_value=self.lib):
+        with (patch.object(audio, "portaudio_library", return_value=self.lib),
+              patch("sys.stdout", new_callable=StringIO) as log):
             player = audio.PortAudioPlayer("plughw:1,0", 16000)
             with player.stream(self.pcm) as stream:
                 _, _, params, rate, _, _, callback, _ = self.lib.Pa_OpenStream.call_args.args
@@ -39,7 +42,8 @@ class PortAudioPlayerTest(unittest.TestCase):
                 self.assertEqual([100, 100, -200, -200], list(samples))
                 with patch.object(audio, "monotonic", return_value=40.0100625):
                     self.assertEqual(1, stream.rendered(16000))
-                self.assertEqual(audio.PA_COMPLETE, callback(None, ct.addressof(samples), 2, ct.byref(timing), 0, None))
+                result = callback(None, ct.addressof(samples), 2, ct.byref(timing), audio.PA_OUTPUT_UNDERFLOW, None)
+                self.assertEqual(audio.PA_COMPLETE, result)
                 self.assertEqual([300, 300, 0, 0], list(samples))
                 self.assertTrue(stream.active())
                 self.lib.Pa_IsStreamActive.return_value = 0
@@ -47,6 +51,7 @@ class PortAudioPlayerTest(unittest.TestCase):
 
         self.lib.Pa_CloseStream.assert_called_once()
         self.lib.Pa_Terminate.assert_called_once()
+        self.assertIn("rate_hz=16000 submitted_frames=3/3 underruns=1", log.getvalue())
 
     def test_accepts_bare_card_and_device_numbers(self):
         with patch.object(audio, "portaudio_library", return_value=self.lib):
@@ -60,7 +65,7 @@ class PortAudioPlayerTest(unittest.TestCase):
             self.assertIs(self.lib, audio.portaudio_library())
             load.assert_called_once_with(str(bundled))
 
-    def test_default_output_uses_device_rate_and_mono_when_required(self):
+    def test_default_output_keeps_pcm_rate_and_uses_mono_when_required(self):
         self.lib.Pa_GetDefaultOutputDevice.return_value = 1
         self.lib.Pa_GetDeviceInfo.side_effect = None
         self.lib.Pa_GetDeviceInfo.return_value = ct.pointer(
@@ -71,9 +76,19 @@ class PortAudioPlayerTest(unittest.TestCase):
             with player.stream(self.pcm) as stream:
                 _, _, params, rate, *_ = self.lib.Pa_OpenStream.call_args.args
                 params = ct.cast(params, ct.POINTER(audio.OutputParameters)).contents
-                self.assertEqual((1, 1, 48000), (params.device, params.channels, rate))
-                self.assertEqual(9, len(stream.pcm))
+                self.assertEqual((1, 1, 16000), (params.device, params.channels, rate))
+                audio.np.testing.assert_array_equal(stream.pcm, self.pcm)
                 self.assertEqual(2, stream.frame_bytes)
+
+    def test_device_rate_mismatch_closes_stream_without_starting(self):
+        self.lib.Pa_GetStreamInfo.return_value = ct.pointer(audio.StreamInfo(sample_rate=44100))
+        with patch.object(audio, "portaudio_library", return_value=self.lib):
+            player = audio.PortAudioPlayer("hw:1,0", 16000)
+            with self.assertRaisesRegex(audio.PlaybackError, "opened at 44100 Hz; required 16000 Hz"):
+                player.play(self.pcm)
+        self.lib.Pa_StartStream.assert_not_called()
+        self.lib.Pa_CloseStream.assert_called_once()
+        self.lib.Pa_Terminate.assert_called_once()
 
     def test_timeout_releases_stream_and_reports_pending_audio(self):
         with (patch.object(audio, "portaudio_library", return_value=self.lib),

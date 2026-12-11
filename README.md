@@ -28,7 +28,7 @@ cd /data/voice-service && sudo sh ./dist/edge-voice-bm1688.run --input wav \
 
 ```sh
 # 麦克风模式，接好硬件后执行
-# 麦克风用 arecord，扬声器通过本机 PortAudio 打开
+# 麦克风用 arecord，扬声器通过本机 PortAudio 以 16 kHz 打开，录放使用相同采样率
 # 安装包内置 ARM64 PortAudio，使用板端已有的 libasound.so.2
 (
   set -e

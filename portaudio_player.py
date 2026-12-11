@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 import ctypes as ct
-from math import gcd
 from pathlib import Path
 import re
 from time import monotonic, sleep
@@ -29,6 +28,11 @@ class DeviceInfo(ct.Structure):
 class OutputParameters(ct.Structure):
     _fields_ = [("device", ct.c_int), ("channels", ct.c_int), ("format", ct.c_ulong),
                 ("latency", ct.c_double), ("host_info", ct.c_void_p)]
+
+
+class StreamInfo(ct.Structure):
+    _fields_ = [("version", ct.c_int), ("input_latency", ct.c_double),
+                ("output_latency", ct.c_double), ("sample_rate", ct.c_double)]
 
 
 class CallbackTime(ct.Structure):
@@ -59,6 +63,7 @@ def portaudio_library():
         "GetErrorText": (ct.c_char_p, ct.c_int),
         "OpenStream": (ct.c_int, ct.POINTER(pointer), pointer, ct.POINTER(OutputParameters),
                        ct.c_double, ct.c_ulong, ct.c_ulong, StreamCallback, pointer),
+        "GetStreamInfo": (ct.POINTER(StreamInfo), pointer),
         "StartStream": (ct.c_int, pointer), "IsStreamActive": (ct.c_int, pointer),
         "CloseStream": (ct.c_int, pointer),
     }
@@ -107,13 +112,8 @@ class PortAudioPlayer:
         self.check(self.library.Pa_Initialize(), "initialize")
         try:
             index, info = self.output_device()
-            rate = int(info.sample_rate)
-            if rate != self.source_rate:
-                from scipy.signal import resample_poly
-
-                factor = gcd(rate, self.source_rate)
-                pcm = resample_poly(pcm.astype(np.float32), rate // factor, self.source_rate // factor)
-                pcm = np.rint(np.clip(pcm, -32768, 32767)).astype(np.int16)
+            # Keep the DAC at the PCM and microphone rate so they can share the board's audio clock.
+            rate = self.source_rate
             channels = min(2, info.output_channels)
             if channels == 2:
                 pcm = np.repeat(pcm[:, None], 2, axis=1)
@@ -121,13 +121,24 @@ class PortAudioPlayer:
             playback = OutputStream(self, np.ascontiguousarray(pcm, dtype=np.int16), rate, channels)
             callback = StreamCallback(playback.fill_output)
             self.check(self.library.Pa_OpenStream(ct.byref(playback.handle), None, ct.byref(output),
-                                                  rate, 0, 0, callback, None), "open output")
+                                                  rate, 0, 0, callback, None), f"open output at {rate} Hz")
+            actual_rate = None
             try:
+                stream_info = self.library.Pa_GetStreamInfo(playback.handle)
+                if not stream_info:
+                    raise PlaybackError(f"Cannot read PortAudio output parameters on {self.device}")
+                actual_rate = stream_info.contents.sample_rate
+                if abs(actual_rate - rate) >= 1:
+                    raise PlaybackError(f"PortAudio output on {self.device} opened at {actual_rate:g} Hz; required {rate} Hz")
                 self.check(self.library.Pa_StartStream(playback.handle), "start output")
                 yield playback
             finally:
                 # Closing an active stream discards its pending buffers on wake or timeout.
                 self.library.Pa_CloseStream(playback.handle)
+                if actual_rate is not None:
+                    print(f"[Audio] PortAudio output device={self.device} rate_hz={actual_rate:g} "
+                          f"submitted_frames={playback.submitted}/{len(playback.pcm)} "
+                          f"underruns={playback.underruns}", flush=True)
         finally:
             self.library.Pa_Terminate()
 

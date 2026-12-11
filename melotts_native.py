@@ -144,5 +144,4 @@ class MeloTTS:
         for sentence in self.text.sentences(text):
             for phones, tones in self.text.chunks(sentence, self.max_phones):
                 audio.append(self._infer_chunk(phones, tones))
-                audio.append(np.zeros(self.sample_rate // 20, dtype=np.float32))
         return audio
