@@ -252,13 +252,20 @@ def notify_ready():
 
 def run_audio(config, answer):
     wake, recognizer, vad, speaker = load_models(config)
+    capture_config = config["capture"]
+    playback_device = config["playback"]["device"]
     wake_config = config["models"]["kws"]
     idle_seconds = config["conversation"]["listen_timeout_seconds"]
     listening = False
     ready = False
     print("Opening ALSA capture", flush=True)
+    with capture_audio(capture_config) as read_frame:
+        read_frame()
+    print("[TTS] Playing startup announcement", flush=True)
+    play("准备完成", speaker, playback_device)
+
     while True:
-        with capture_audio(config["capture"]) as read_frame:
+        with capture_audio(capture_config) as read_frame:
             if not ready:
                 read_frame()
                 notify_ready()
@@ -279,5 +286,5 @@ def run_audio(config, answer):
             # The capture process closes before playback, so its audio is not fed back to ASR.
             text = answer(transcript)
             print("[TTS] Synthesizing and playing answer", flush=True)
-            play(text, speaker, config["playback"]["device"])
+            play(text, speaker, playback_device)
             print("[TTS] Playback completed", flush=True)

@@ -3,12 +3,13 @@
 ## 部署
 
 ```sh
-# 已配置好 ALSA 的板卡直接升级，沿用已部署的模型、运行库和设备配置
-cd /data/voice-service && sudo sh ./dist/edge-voice-bm1688-0.1.15.run
+# 已配置好 ALSA 的板卡直接升级，后续覆盖同名安装包即可
+# 服务启动后，模型加载和麦克风检查通过时会播报「准备完成」
+cd /data/voice-service && sudo sh ./dist/edge-voice-bm1688.run
 ```
 
 ```sh
-# 首次部署时，把已有的 0.1.3.run 放到 /data/voice-service/dist/ 提取权重
+# 首次部署时，用 dist 中保留的含权重整包提取模型
 cd /data/voice-service && if [ ! -d /data/edge-agent/voice-deploy/models ]; then
   sudo sh ./extract-bm1688-models.sh ./dist/edge-voice-bm1688-0.1.3.run
 fi
@@ -16,8 +17,8 @@ fi
 
 ```sh
 # WAV 模式，无麦克风和扬声器时使用
-cd /data/voice-service && sudo sh ./dist/edge-voice-bm1688-0.1.15.run --input wav \
-  --runtime ./dist/edge-voice-runtime-cpython310-v1.tar.gz
+cd /data/voice-service && sudo sh ./dist/edge-voice-bm1688.run --input wav \
+  --runtime ./dist/edge-voice-runtime.tar.gz
 ```
 
 ```sh
@@ -37,9 +38,9 @@ cd /data/voice-service && sudo sh ./dist/edge-voice-bm1688-0.1.15.run --input wa
   # 将卡号,设备号转为 ALSA PCM 名称，已带前缀的名称直接使用
   case "$capture_device" in *:*) ;; *,*) capture_device="plughw:$capture_device" ;; esac
   case "$playback_device" in *:*) ;; *,*) playback_device="plughw:$playback_device" ;; esac
-  sudo sh ./dist/edge-voice-bm1688-0.1.15.run --input alsa \
+  sudo sh ./dist/edge-voice-bm1688.run --input alsa \
     --capture-device "$capture_device" --playback-device "$playback_device" \
-    --runtime ./dist/edge-voice-runtime-cpython310-v1.tar.gz
+    --runtime ./dist/edge-voice-runtime.tar.gz
 )
 ```
 

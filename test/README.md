@@ -1,10 +1,10 @@
 # BM1688 WAV 直送测试（R11/R12）
 
-以下命令用于 WAV 输入模式。升级到 `0.1.15` 可复用已部署的模型和运行库。
+以下命令用于 WAV 输入模式，可复用已部署的模型和运行库。
 
 ```sh
 cd /data/voice-service
-sudo sh ./dist/edge-voice-bm1688-0.1.15.run --input wav
+sudo sh ./dist/edge-voice-bm1688.run --input wav
 ```
 
 更新板端 `/data/voice-service/test/run.sh` 后，由 `linaro` 直接发送 WAV。

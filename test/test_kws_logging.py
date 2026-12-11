@@ -79,12 +79,29 @@ class KwsLoggingTest(unittest.TestCase):
         wake = WakeModel((1, 2, 3, 4))
         recognizer = Mock()
         vad = Mock()
+        speaker = object()
+        capture_sources = iter((lambda: frames[0], read_frame))
+        startup_events = []
+        capture_active = False
         config = {"capture": {"mode": "alsa"}, "models": {"kws": self.wake_config},
-                  "conversation": {"listen_timeout_seconds": 8}}
+                  "conversation": {"listen_timeout_seconds": 8}, "playback": {"device": "test-speaker"}}
 
         @contextmanager
         def capture(_config):
-            yield read_frame
+            nonlocal capture_active
+            capture_active = True
+            try:
+                yield next(capture_sources)
+            finally:
+                capture_active = False
+
+        def announce(*_args):
+            self.assertFalse(capture_active)
+            startup_events.append("announcement")
+
+        def notify_ready():
+            self.assertTrue(capture_active)
+            startup_events.append("ready")
 
         def run_vad(chunks, cache):
             cache["frames"] = cache.get("frames", 0) + 1
@@ -93,11 +110,14 @@ class KwsLoggingTest(unittest.TestCase):
         # Stop once the normal ALSA path hands the recording to X-ASR.
         recognizer.inference.side_effect = KeyboardInterrupt
         vad.inference.side_effect = run_vad
-        with (patch.object(audio, "load_models", return_value=(wake, recognizer, vad, None)),
-              patch.object(audio, "capture_audio", capture), patch.object(audio, "notify_ready"),
+        with (patch.object(audio, "load_models", return_value=(wake, recognizer, vad, speaker)),
+              patch.object(audio, "capture_audio", capture), patch.object(audio, "notify_ready", notify_ready),
+              patch.object(audio, "play", side_effect=announce) as play,
               redirect_stdout(StringIO()) as output):
             with self.assertRaises(KeyboardInterrupt):
                 audio.run_audio(config, Mock())
+        play.assert_called_once_with("准备完成", speaker, "test-speaker")
+        self.assertEqual(["announcement", "ready"], startup_events)
         recognizer.inference.assert_called_once()
         audio.np.testing.assert_array_equal(recognizer.inference.call_args.args[0][0], audio.np.concatenate(frames[13:]))
         self.assertEqual(6, len(self.window_logs(output.getvalue())))
