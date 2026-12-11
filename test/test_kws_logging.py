@@ -1,11 +1,12 @@
 """Exercise automatic KWS window logging without audio hardware or a TPU."""
 
 from base64 import b64encode
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import Mock, patch
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -71,6 +72,35 @@ class KwsLoggingTest(unittest.TestCase):
             audio.wait_for_wake(source.__next__, WakeModel((1, 2)), self.wake_config)
         windows = self.window_logs(output.getvalue())
         self.assertEqual(["你=0.99 好=1 小=0.999 亚=0.063"] * 2, windows)
+
+    def test_alsa_keeps_running_kws_and_sends_only_post_rewake_question_to_asr(self):
+        frames = [audio.np.full(audio.FRAME_SAMPLES, i, dtype=audio.np.float32) for i in range(1, 20)]
+        read_frame = iter(frames).__next__
+        wake = WakeModel((1, 2, 3, 4))
+        recognizer = Mock()
+        vad = Mock()
+        config = {"capture": {"mode": "alsa"}, "models": {"kws": self.wake_config},
+                  "conversation": {"listen_timeout_seconds": 8}}
+
+        @contextmanager
+        def capture(_config):
+            yield read_frame
+
+        def run_vad(chunks, cache):
+            cache["frames"] = cache.get("frames", 0) + 1
+            return [{"value": [[0, 1200]] if cache["frames"] == 6 else []}], None
+
+        # Stop once the normal ALSA path hands the recording to X-ASR.
+        recognizer.inference.side_effect = KeyboardInterrupt
+        vad.inference.side_effect = run_vad
+        with (patch.object(audio, "load_models", return_value=(wake, recognizer, vad, None)),
+              patch.object(audio, "capture_audio", capture), patch.object(audio, "notify_ready"),
+              redirect_stdout(StringIO()) as output):
+            with self.assertRaises(KeyboardInterrupt):
+                audio.run_audio(config, Mock())
+        recognizer.inference.assert_called_once()
+        audio.np.testing.assert_array_equal(recognizer.inference.call_args.args[0][0], audio.np.concatenate(frames[13:]))
+        self.assertEqual(6, len(self.window_logs(output.getvalue())))
 
 
 if __name__ == "__main__":

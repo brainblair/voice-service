@@ -145,46 +145,68 @@ def capture_audio(config):
                 recorder.wait()
 
 
-def wait_for_wake(read_frame, model, config, *, observe=None):
-    audio = np.empty(0, dtype=np.float32)
-    hits = 0
-    model.reset()
-    last_debug = model.get_last_debug_result()
-    while True:
-        audio = np.concatenate((audio, read_frame()))[-KWS_WINDOW_SAMPLES:]
-        if len(audio) < getattr(model, "required_audio_samples", FRAME_SAMPLES):
-            continue
-        word, confidence = model(audio, is_final=True)
-        if word != config["wake_word"] or confidence < config["threshold"]:
-            hits = 0
+class WakeDetector:
+    def __init__(self, model, config):
+        self.model = model
+        self.config = config
+        self.window = np.empty(0, dtype=np.float32)
+        self.hits = 0
+        model.reset()
+        self.last_debug = model.get_last_debug_result()
+
+    def accept(self, frame, *, observe=None):
+        self.window = np.concatenate((self.window, frame))[-KWS_WINDOW_SAMPLES:]
+        if len(self.window) < getattr(self.model, "required_audio_samples", FRAME_SAMPLES):
+            return False
+        word, confidence = self.model(self.window, is_final=True)
+        if word != self.config["wake_word"] or confidence < self.config["threshold"]:
+            self.hits = 0
         else:
-            hits += 1
-        current_debug = model.get_last_debug_result()
-        debug = current_debug if current_debug is not last_debug else {}
-        last_debug = current_debug
+            self.hits += 1
+        current_debug = self.model.get_last_debug_result()
+        debug = current_debug if current_debug is not self.last_debug else {}
+        self.last_debug = current_debug
         candidate = debug.get("best_candidate") or {}
         tokens = candidate.get("tokens")
         if tokens:
             scores = [(item["token"], item["prob"]) for item in tokens]
         else:
             peaks = debug.get("token_peak_probs", {})
-            scores = [(character, peaks.get(character)) for character in config["wake_word"]]
+            scores = [(character, peaks.get(character)) for character in self.config["wake_word"]]
         values = " ".join(f"{character}={score:.6g}" if score is not None else f"{character}=--"
                           for character, score in scores)
         print(f"[KWS] Window {values}", flush=True)
         if observe is not None:
-            observe(hits, debug)
-        if hits >= config["required_hits"]:
-            return
+            observe(self.hits, debug)
+        if self.hits < self.config["required_hits"]:
+            return False
+        # Overlapping windows must start afresh after consuming a wake word.
+        self.window = np.empty(0, dtype=np.float32)
+        self.hits = 0
+        return True
+
+    def wait(self, read_frame, *, observe=None):
+        while not self.accept(read_frame(), observe=observe):
+            pass
 
 
-def record_question(read_frame, vad, idle_seconds):
+def wait_for_wake(read_frame, model, config, *, observe=None):
+    WakeDetector(model, config).wait(read_frame, observe=observe)
+
+
+def record_question(read_frame, vad, idle_seconds, *, detect_wake=None):
     deadline = monotonic() + idle_seconds
     cache = {}
     chunks = []
     speech_start = 0
     while monotonic() < deadline:
         chunk = read_frame()
+        if detect_wake is not None and detect_wake(chunk):
+            chunks.clear()
+            cache.clear()
+            speech_start = 0
+            deadline = monotonic() + idle_seconds
+            continue
         chunks.append(chunk)
         events, _ = vad.inference([chunk], cache=cache)
         for start_ms, end_ms in events[0]["value"]:
@@ -230,6 +252,8 @@ def notify_ready():
 
 def run_audio(config, answer):
     wake, recognizer, vad, speaker = load_models(config)
+    wake_config = config["models"]["kws"]
+    idle_seconds = config["conversation"]["listen_timeout_seconds"]
     listening = False
     ready = False
     print("Opening ALSA capture", flush=True)
@@ -240,12 +264,14 @@ def run_audio(config, answer):
                 notify_ready()
                 ready = True
                 print("Voice service ready; waiting for wake word", flush=True)
-            if not listening:
-                wait_for_wake(read_frame, wake, config["models"]["kws"])
-            audio = record_question(read_frame, vad, config["conversation"]["listen_timeout_seconds"])
-        listening = audio is not None
-        if audio is None:
-            continue
+            detector = WakeDetector(wake, wake_config)
+            while True:
+                if not listening:
+                    detector.wait(read_frame)
+                audio = record_question(read_frame, vad, idle_seconds, detect_wake=detector.accept)
+                listening = audio is not None
+                if listening:
+                    break
         results, _ = recognizer.inference([audio])
         transcript = results[0]["text"].strip()
         print(f"[ASR] Recognition completed, text present: {bool(transcript)}", flush=True)
