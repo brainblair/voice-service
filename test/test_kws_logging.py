@@ -6,7 +6,7 @@ from io import BytesIO, StringIO
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -73,15 +73,18 @@ class KwsLoggingTest(unittest.TestCase):
         windows = self.window_logs(output.getvalue())
         self.assertEqual(["你=0.99 好=1 小=0.999 亚=0.063"] * 2, windows)
 
-    def test_alsa_keeps_running_kws_and_sends_only_post_rewake_question_to_asr(self):
+    def test_alsa_plays_cached_acknowledgement_on_each_wake_and_resumes_the_question(self):
         frames = [audio.np.full(audio.FRAME_SAMPLES, i, dtype=audio.np.float32) for i in range(1, 20)]
         read_frame = iter(frames).__next__
-        wake = WakeModel((1, 2, 3, 4))
+        wake = WakeModel((1, 2))
         recognizer = Mock()
         vad = Mock()
-        speaker = object()
-        capture_sources = iter((lambda: frames[0], read_frame))
+        speaker = Mock()
+        speaker.get_output_fs.return_value = 24000
+        speaker.inference.side_effect = [[audio.np.array([0.2])], [audio.np.array([0.4])]]
+        capture_sources = iter((lambda: frames[0], read_frame, read_frame, read_frame))
         startup_events = []
+        played_pcm = []
         capture_active = False
         config = {"capture": {"mode": "alsa"}, "models": {"kws": self.wake_config},
                   "conversation": {"listen_timeout_seconds": 8}, "playback": {"device": "test-speaker"}}
@@ -95,9 +98,12 @@ class KwsLoggingTest(unittest.TestCase):
             finally:
                 capture_active = False
 
-        def announce(*_args):
+        def play_audio(_command, *, input, timeout, check):
             self.assertFalse(capture_active)
-            startup_events.append("announcement")
+            startup_events.append("playback")
+            played_pcm.append(input)
+            if len(played_pcm) == 3:
+                wake.hit_windows = ()
 
         def notify_ready():
             self.assertTrue(capture_active)
@@ -112,12 +118,14 @@ class KwsLoggingTest(unittest.TestCase):
         vad.inference.side_effect = run_vad
         with (patch.object(audio, "load_models", return_value=(wake, recognizer, vad, speaker)),
               patch.object(audio, "capture_audio", capture), patch.object(audio, "notify_ready", notify_ready),
-              patch.object(audio, "play", side_effect=announce) as play,
+              patch.object(audio.subprocess, "run", side_effect=play_audio),
               redirect_stdout(StringIO()) as output):
             with self.assertRaises(KeyboardInterrupt):
                 audio.run_audio(config, Mock())
-        play.assert_called_once_with("准备完成", speaker, "test-speaker")
-        self.assertEqual(["announcement", "ready"], startup_events)
+        self.assertEqual([call("我在", "ZH_MIX_EN"), call("准备完成", "ZH_MIX_EN")], speaker.inference.call_args_list)
+        self.assertEqual(["playback", "ready", "playback", "playback"], startup_events)
+        self.assertEqual(played_pcm[1], played_pcm[2])
+        self.assertNotEqual(played_pcm[0], played_pcm[1])
         recognizer.inference.assert_called_once()
         audio.np.testing.assert_array_equal(recognizer.inference.call_args.args[0][0], audio.np.concatenate(frames[13:]))
         self.assertEqual(6, len(self.window_logs(output.getvalue())))

@@ -1,6 +1,7 @@
 """Connect the existing BM1688 model implementations to native ALSA audio."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import selectors
@@ -194,6 +195,12 @@ def wait_for_wake(read_frame, model, config, *, observe=None):
     WakeDetector(model, config).wait(read_frame, observe=observe)
 
 
+@dataclass(frozen=True)
+class QuestionRecording:
+    audio: np.ndarray | None = None
+    wake_detected: bool = False
+
+
 def record_question(read_frame, vad, idle_seconds, *, detect_wake=None):
     deadline = monotonic() + idle_seconds
     cache = {}
@@ -202,11 +209,7 @@ def record_question(read_frame, vad, idle_seconds, *, detect_wake=None):
     while monotonic() < deadline:
         chunk = read_frame()
         if detect_wake is not None and detect_wake(chunk):
-            chunks.clear()
-            cache.clear()
-            speech_start = 0
-            deadline = monotonic() + idle_seconds
-            continue
+            return QuestionRecording(wake_detected=True)
         chunks.append(chunk)
         events, _ = vad.inference([chunk], cache=cache)
         for start_ms, end_ms in events[0]["value"]:
@@ -220,8 +223,8 @@ def record_question(read_frame, vad, idle_seconds, *, detect_wake=None):
             start = max(0, start_ms * RATE // 1000) if start_ms >= 0 else speech_start
             # Keep already buffered audio beyond the endpoint to preserve quiet final sounds.
             end = end_ms * RATE // 1000 + FRAME_SAMPLES
-            return audio[start:end]
-    return None
+            return QuestionRecording(audio=audio[start:end])
+    return QuestionRecording()
 
 
 def synthesize_pcm(text, speaker):
@@ -232,13 +235,16 @@ def synthesize_pcm(text, speaker):
     return np.rint(np.clip(audio, -1.0, 1.0) * 32767).astype("<i2")
 
 
-def play(text, speaker, device):
-    pcm = synthesize_pcm(text, speaker)
+def play_pcm(pcm, sample_rate, device):
     subprocess.run(
         ["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE",
-         "-r", str(speaker.get_output_fs()), "-c", "1"],
-        input=pcm.tobytes(), timeout=max(10, len(pcm) / speaker.get_output_fs() + 5), check=True,
+         "-r", str(sample_rate), "-c", "1"],
+        input=pcm.tobytes(), timeout=max(10, len(pcm) / sample_rate + 5), check=True,
     )
+
+
+def play(text, speaker, device):
+    play_pcm(synthesize_pcm(text, speaker), speaker.get_output_fs(), device)
 
 
 def notify_ready():
@@ -261,6 +267,7 @@ def run_audio(config, answer):
     print("Opening ALSA capture", flush=True)
     with capture_audio(capture_config) as read_frame:
         read_frame()
+    wake_acknowledgement = synthesize_pcm("我在", speaker)
     print("[TTS] Playing startup announcement", flush=True)
     play("准备完成", speaker, playback_device)
 
@@ -275,11 +282,18 @@ def run_audio(config, answer):
             while True:
                 if not listening:
                     detector.wait(read_frame)
-                audio = record_question(read_frame, vad, idle_seconds, detect_wake=detector.accept)
-                listening = audio is not None
-                if listening:
+                    recording = QuestionRecording(wake_detected=True)
                     break
-        results, _ = recognizer.inference([audio])
+                recording = record_question(read_frame, vad, idle_seconds, detect_wake=detector.accept)
+                if recording.wake_detected or recording.audio is not None:
+                    break
+                listening = False
+        listening = True
+        if recording.wake_detected:
+            print("[TTS] Playing wake acknowledgement", flush=True)
+            play_pcm(wake_acknowledgement, speaker.get_output_fs(), playback_device)
+            continue
+        results, _ = recognizer.inference([recording.audio])
         transcript = results[0]["text"].strip()
         print(f"[ASR] Recognition completed, text present: {bool(transcript)}", flush=True)
         if transcript:

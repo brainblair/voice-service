@@ -5,6 +5,7 @@
 ```sh
 # 已配置好 ALSA 的板卡直接升级，后续覆盖同名安装包即可
 # 服务启动后，模型加载和麦克风检查通过时会播报「准备完成」
+# 听到「我在」后再提问。提示音由 CuteTTS 在启动时生成，唤醒时直接播放
 cd /data/voice-service && sudo sh ./dist/edge-voice-bm1688.run
 ```
 
@@ -59,7 +60,7 @@ sudo journalctl -u edge-voice.service -b -n 50 --no-pager
 ## 修改配置
 
 ```sh
-# conversation.listen_timeout_seconds 控制唤醒后和播完后等待开口的秒数，默认 8 秒
+# conversation.listen_timeout_seconds 控制「我在」或答复播完后等待开口的秒数，默认 8 秒
 # 等待超时后回到待唤醒
 # ALSA 模式在等待和录制提问时持续检测唤醒词，再次唤醒会清空当前录音并重新计时
 # 播报期间暂停采集，播完后继续监听

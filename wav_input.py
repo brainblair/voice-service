@@ -85,7 +85,7 @@ def infer(request, config, models, answer, audio):
         return response
 
     try:
-        speech = audio.record_question(read_question, vad, config["conversation"]["listen_timeout_seconds"])
+        speech = audio.record_question(read_question, vad, config["conversation"]["listen_timeout_seconds"]).audio
     except StopIteration:
         speech = None
     if speech is None or not speech.size:
